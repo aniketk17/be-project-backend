@@ -35,28 +35,34 @@ def ask_llm(prompt: str) -> str:
     return completion.choices[0].message.content
 
 
-def extract_json_from_response(response_text: str):
+import json
+import re
+
+
+def extract_json_from_llm_response(response: str) -> dict:
     """
-    Extracts the first valid JSON object from an LLM response.
-    Handles markdown blocks and extra text.
+    Extract JSON from messy LLM output and fix multiline script issues.
     """
+
+    # Remove markdown fences
+    cleaned = re.sub(r"```json|```", "", response)
+
+    # Extract JSON object
+    match = re.search(r"\{.*\}", cleaned, re.DOTALL)
+
+    if not match:
+        raise ValueError("No JSON object found in response")
+
+    json_str = match.group().strip()
+
+    # Fix invalid control characters inside strings
+    json_str = json_str.replace("\r", "")
+    json_str = re.sub(r'(?<!\\)\n', r'\\n', json_str)
+
     try:
-        # Remove markdown code blocks
-        cleaned = re.sub(r"```json|```", "", response_text)
-
-        # Find JSON object
-        match = re.search(r"\{.*\}", cleaned, re.DOTALL)
-
-        if not match:
-            raise ValueError("No JSON object found")
-
-        json_str = match.group(0)
-
-        # Parse JSON
         return json.loads(json_str)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"Invalid JSON extracted: {e}")
 
-    except Exception as e:
-        raise ValueError(f"Invalid JSON format: {e}")
 
-
-__all__ = ["Remedy", "parser", "ask_llm", "ValidationError", extract_json_from_response]
+__all__ = ["Remedy", "parser", "ask_llm", "ValidationError", extract_json_from_llm_response]

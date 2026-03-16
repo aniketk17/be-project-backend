@@ -1,78 +1,165 @@
 import re
-
+import subprocess
+import tempfile
 
 class ScriptSanitizer:
 
     def sanitize(self, script: str) -> str:
-        lines = script.strip().split("\n")
-        sanitized_lines = []
+        script = self._remove_markdown(script)
+        script = self._normalize_line_endings(script)
+        script = self._strip_whitespace(script)
+        script = self._ensure_shebang(script)
+        script = self._remove_dangerous_commands(script)
+        script = self._remove_service_restart(script)
+        script = self._normalize_grep_patterns(script)
+        script = self._simplify_sshd_checks(script)
+        script = self._normalize_sshd_parameters(script)
 
-        # Ensure shebang exists
-        if lines and not lines[0].startswith("#!"):
-            sanitized_lines.append("#!/bin/bash")
+        self._validate_bash_syntax(script)
 
-        for line in lines:
+        return script.strip() + "\n"
 
-            line = line.strip()
+    def sanitize_from_search_response(self, response: dict) -> dict:
 
-            if not line:
-                continue
-
-            # Fix sed patterns for configs
-            sed_pattern = re.search(r"sed\s+-i\s+'s/([A-Za-z0-9_]+)\.\*/\1", line)
-            if sed_pattern:
-                setting = sed_pattern.group(1)
-                line = line.replace(
-                    f"s/{setting}.*",
-                    f"s/^#*{setting}.*"
-                )
-
-            # Replace service restart with universal restart
-            if "service sshd restart" in line:
-                line = (
-                    "systemctl restart sshd 2>/dev/null "
-                    "|| service sshd restart 2>/dev/null "
-                    "|| /usr/sbin/sshd"
-                )
-
-            sanitized_lines.append(line)
-
-        return "\n".join(sanitized_lines)
-
-    # Developer testing utility
-    def sanitize_from_search_response(self, search_response: dict) -> dict:
-        """
-        Extract audit and remediation scripts from search API response
-        and return sanitized versions.
-        """
-
-        audit_script = search_response.get("audit", "")
-        remediation_script = search_response.get("remediation", "")
-
-        sanitized_audit = self.sanitize(audit_script)
-        sanitized_remediation = self.sanitize(remediation_script)
+        audit_script = response.get("audit", "")
+        remediation_script = response.get("remediation", "")
 
         return {
-            "title": search_response.get("title"),
-            "sanitized_audit": sanitized_audit,
-            "sanitized_remediation": sanitized_remediation
+            "title": response.get("title"),
+            "description": response.get("description"),
+            "impact": response.get("impact"),
+            "sanitized_audit": self.sanitize(audit_script),
+            "sanitized_remediation": self.sanitize(remediation_script)
         }
+
+    # ---------- Helpers ----------
+
+    def _remove_markdown(self, script: str) -> str:
+        script = re.sub(r"```bash", "", script)
+        script = re.sub(r"```", "", script)
+        return script
+
+    def _normalize_line_endings(self, script: str) -> str:
+        return script.replace("\r\n", "\n")
+
+    def _strip_whitespace(self, script: str) -> str:
+        lines = script.split("\n")
+        cleaned = [line.strip() for line in lines if line.strip()]
+        return "\n".join(cleaned)
+
+    def _ensure_shebang(self, script: str) -> str:
+        lines = script.split("\n")
+
+        if not lines or not lines[0].startswith("#!"):
+            lines.insert(0, "#!/bin/bash")
+
+        return "\n".join(lines)
+
+    def _remove_dangerous_commands(self, script: str) -> str:
+
+        dangerous_patterns = [
+            r"rm\s+-rf\s+/",
+            r"mkfs",
+            r"shutdown",
+            r"reboot"
+        ]
+
+        lines = script.split("\n")
+        safe_lines = []
+
+        for line in lines:
+            if any(re.search(p, line) for p in dangerous_patterns):
+                continue
+            safe_lines.append(line)
+
+        return "\n".join(safe_lines)
+
+    def _remove_service_restart(self, script: str) -> str:
+        """
+        Containers usually do not support service restart commands
+        """
+        script = re.sub(r"service\s+\w+\s+restart", "", script)
+        script = re.sub(r"systemctl\s+\w+", "", script)
+        return script
+
+    def _normalize_grep_patterns(self, script: str) -> str:
+        """
+        sshd -T outputs lowercase values
+        """
+
+        def lower_match(match):
+            return f"grep {match.group(1).lower()}"
+
+        return re.sub(r"grep\s+([A-Za-z]+)", lower_match, script)
+
+    def _simplify_sshd_checks(self, script: str):
+        """
+        Convert complex sshd logic into a simple PASS/FAIL pattern
+        """
+
+        match = re.search(r"grep\s+([a-zA-Z]+)", script)
+
+        if "sshd -T" in script and match:
+            param = match.group(1).lower()
+
+            return f"""#!/bin/bash
+if sshd -T | grep -iq "{param} no"; then
+    echo "PASS"
+else
+    echo "FAIL"
+fi
+"""
+
+        return script
     
+    def _normalize_sshd_parameters(self, script: str) -> str:
+        """
+        Convert sshd parameters inside quotes to lowercase
+        Example:
+        "PermitRootLogin no" -> "permitrootlogin no"
+        """
+
+        def lower_match(match):
+            return f'"{match.group(1).lower()} {match.group(2)}"'
+
+        return re.sub(r'"([A-Za-z]+)\s+(yes|no)"', lower_match, script)
+    
+    def _validate_bash_syntax(self, script: str):
+        """
+        Validate script syntax using `bash -n`
+        """
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".sh", delete=False) as tmp:
+            tmp.write(script)
+            tmp_path = tmp.name
+
+        result = subprocess.run(
+            ["bash", "-n", tmp_path],
+            capture_output=True,
+            text=True
+        )
+
+        if result.returncode != 0:
+            raise ValueError(f"Bash syntax error:\n{result.stderr}")
+
+
 if __name__ == "__main__":
+
     scriptSanitizer = ScriptSanitizer()
+
     search_response = {
-  "audit": "\n        sshd -T | grep PermitRootLogin\n        if [ \"$?\" -ne 0 ]; then\n            echo 'FAIL'\n        else\n            if [ \"$(sshd -T | grep PermitRootLogin | cut -d' ' -f3)\" == \"no\" ]; then\n                echo 'PASS'\n            else\n                echo 'FAIL'\n            fi\n        fi\n    ",
-  "description": "Disallowing root logins over SSH requires system admins to authenticate using their own individual account, then escalating to root via sudo or su. This in turn limits opportunity for non-repudiation and provides a clear audit trail in the event of a security incident",
-  "impact": "High",
-  "remediation": "\n        sed -i 's/PermitRootLogin.*/PermitRootLogin no/' /etc/ssh/sshd_config\n        service ssh restart\n    ",
-  "title": "Ensure SSH root login is disabled"
-}
+        "audit": "\n#!/bin/bash\nif sshd -T | grep -iq \"banner /etc/issue.net\"; then\n  echo \"PASS\"\nelse\n  echo \"FAIL\"\nfi\n",
+        "description": "The Banner parameter specifies a file whose contents must be sent to the remote user before authentication is permitted. By default, no banner is displayed.",
+        "impact": "Severity: High, Impact: Warning messages inform users who are attempting to login to the system of their legal status regarding the system and must include the name of the organization that owns the system and any monitoring policies that are in place.",
+        "remediation": "\n#!/bin/bash\necho \"Banner /etc/issue.net\" >> /etc/ssh/sshd_config\nservice sshd restart\n",
+        "title": "Ensure SSH warning banner is configured"
+    }
+
     output = scriptSanitizer.sanitize_from_search_response(search_response)
-    print(output)
 
     with open("sanitized_scripts.txt", "w") as f:
         f.write(f"Title: {output['title']}\n\n")
-        
+
         f.write("=== SANITIZED AUDIT SCRIPT ===\n")
         f.write(output["sanitized_audit"])
         f.write("\n\n")
@@ -80,3 +167,5 @@ if __name__ == "__main__":
         f.write("=== SANITIZED REMEDIATION SCRIPT ===\n")
         f.write(output["sanitized_remediation"])
         f.write("\n")
+
+    print("Scripts saved to sanitized_scripts.txt")
