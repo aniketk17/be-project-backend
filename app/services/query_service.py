@@ -1,4 +1,4 @@
-from app.core.llm import ask_llm, parser, extract_json_from_response
+from app.core.llm import ask_llm, parser, extract_json_from_llm_response
 from app.utils.prompts.prompt_builder import get_search_api_prompts
 
 class QueryService:
