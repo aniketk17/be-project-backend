@@ -7,7 +7,8 @@ from app.services.retrieval_service import RetrievalService
 from app.services.chat_service import ChatService
 from app.services.query_service import QueryService
 from app.middleware.jwt_middleware import jwt_required
-
+from app.services.script_generation_service import ScriptGenerationService
+from app.services.document_service import DocumentService
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +19,8 @@ document_ingestion_service = DocumentIngestionService(redis_client, embedder)
 retrieval_service = RetrievalService(redis_client, embedder)
 chat_service = ChatService(retrieval_service)
 query_service = QueryService(retrieval_service)
+script_service = ScriptGenerationService(retrieval_service)
+document_service = DocumentService()
 
 
 # ------------------------------------------------
@@ -64,7 +67,7 @@ def upload_document():
     Upload PDF document and generate embeddings
     ---
     tags:
-      - Document Ingestion
+      - Documents
     security:
       - Bearer: []
     consumes:
@@ -130,14 +133,14 @@ def upload_document():
 # SEARCH CIS CONTROL
 # ------------------------------------------------
 
-@api_bp.route("/generate-scripts", methods=["POST"])
+@api_bp.route("/generate-script", methods=["POST"])
 @jwt_required
 def search_control():
     """
     Search CIS control and generate audit/remediation scripts
     ---
     tags:
-      - Search
+      - Script Generation
     security:
       - Bearer: []
     consumes:
@@ -191,7 +194,6 @@ def search_control():
             }), 400
 
         result = query_service.query(
-            user_id=g.user_id,
             document_id=document_id,
             message=message
         )
@@ -344,5 +346,271 @@ def refresh_cache():
             "message": "Internal server error"
         }), 500
 
+
+@api_bp.route("/documents/<string:document_id>/generate-all-scripts", methods=["POST"])
+@jwt_required
+def generate_scripts(document_id):
+    """
+    Generate audit and remediation scripts for all document headings
+    ---
+    tags:
+      - Script Generation
+    security:
+      - Bearer: []
+    parameters:
+      - name: document_id
+        in: path
+        required: true
+        type: string
+        description: Document ID
+    responses:
+      200:
+        description: Script generation started
+    """
+
+    logger.info(
+        "Script generation requested | user_id=%s document_id=%s",
+        g.user_id,
+        document_id
+    )
+
+    try:
+
+        script_service.start_background_generation(document_id)
+
+        return jsonify({
+            "status": "success",
+            "message": "Script generation started"
+        }), 200
+
+    except Exception:
+
+        logger.exception(
+            "Script generation start failed | user_id=%s document_id=%s",
+            g.user_id,
+            document_id
+        )
+
+        return jsonify({
+            "status": "error",
+            "message": "Failed to start script generation"
+        }), 500
+
+    
+@api_bp.route("/documents", methods=["GET"])
+@jwt_required
+def get_user_documents():
+    """
+    Get documents uploaded by the authenticated user
+    ---
+    tags:
+      - Documents
+    summary: Get all documents of logged-in user
+    description: Returns the list of documents uploaded by the authenticated user.
+    security:
+      - Bearer: []
+
+    responses:
+      200:
+        description: Successfully fetched user documents
+        schema:
+          type: object
+          properties:
+            status:
+              type: string
+              example: success
+            data:
+              type: array
+              items:
+                type: object
+                properties:
+                  document_id:
+                    type: string
+                    example: 65f3e4a21c9a8f2a1a0c1234
+                  file_name:
+                    type: string
+                    example: audit_document.pdf
+                  uploaded_at:
+                    type: string
+                    example: "2026-03-18T10:15:30Z"
+
+      401:
+        description: Unauthorized (Invalid or missing token)
+        schema:
+          type: object
+          properties:
+            status:
+              type: string
+              example: error
+            message:
+              type: string
+              example: Unauthorized
+
+      500:
+        description: Internal server error
+        schema:
+          type: object
+          properties:
+            status:
+              type: string
+              example: error
+            message:
+              type: string
+              example: Failed to fetch documents
+    """
+
+    logger.info("Document list requested | user_id=%s", g.user_id)
+
+    try:
+        documents = document_service.get_user_documents(g.user_id)
+
+        return jsonify({
+            "status": "success",
+            "data": documents
+        }), 200
+
+    except Exception:
+
+        logger.exception(
+            "Document retrieval failed | user_id=%s",
+            g.user_id
+        )
+
+        return jsonify({
+            "status": "error",
+            "message": "Failed to fetch documents"
+        }), 500
+    
+
+@api_bp.route("/documents/<string:document_id>/headings", methods=["GET"])
+@jwt_required
+def get_document_headings(document_id):
+    """
+    Get headings for a document
+    ---
+    tags:
+      - Documents
+    security:
+      - Bearer: []
+    parameters:
+      - name: document_id
+        in: path
+        required: true
+        type: string
+        description: Document ID
+      - name: page
+        in: query
+        required: false
+        type: integer
+        default: 1
+      - name: page_size
+        in: query
+        required: false
+        type: integer
+        default: 20
+    responses:
+      200:
+        description: List of document headings
+    """
+
+    logger.info(
+        "Headings requested | user_id=%s document_id=%s",
+        g.user_id,
+        document_id
+    )
+
+    try:
+        page = int(request.args.get("page", 1))
+        page_size = int(request.args.get("page_size", 20))
+
+        data = document_service.get_document_headings(
+            document_id=document_id,
+            page=page,
+            page_size=page_size
+        )
+
+        return jsonify({
+            "status": "success",
+            "data": data
+        }), 200
+
+    except Exception:
+        logger.exception(
+            "Failed to fetch headings | user_id=%s document_id=%s",
+            g.user_id,
+            document_id
+        )
+
+        return jsonify({
+            "status": "error",
+            "message": "Failed to fetch headings"
+        }), 500
+    
+
+@api_bp.route("/documents/<document_id>/scripts", methods=["GET"])
+@jwt_required
+def get_document_scripts(document_id):
+    """
+    Get generated scripts for a document
+    ---
+    tags:
+      - Documents
+    security:
+      - Bearer: []
+    parameters:
+      - name: document_id
+        in: path
+        required: true
+        type: string
+        description: Document ID
+      - name: page
+        in: query
+        required: false
+        type: integer
+        default: 1
+      - name: page_size
+        in: query
+        required: false
+        type: integer
+        default: 20
+    responses:
+      200:
+        description: List of generated scripts
+    """
+
+    logger.info(
+        "Scripts requested | user_id=%s document_id=%s",
+        g.user_id,
+        document_id
+    )
+
+    try:
+
+        page = int(request.args.get("page", 1))
+        page_size = int(request.args.get("page_size", 20))
+
+        data = document_service.get_document_scripts(
+            document_id=document_id,
+            page=page,
+            page_size=page_size
+        )
+
+        return jsonify({
+            "status": "success",
+            "data": data
+        }), 200
+
+    except Exception:
+
+        logger.exception(
+            "Failed to fetch scripts | user_id=%s document_id=%s",
+            g.user_id,
+            document_id
+        )
+
+        return jsonify({
+            "status": "error",
+            "message": "Failed to fetch scripts"
+        }), 500
 
 __all__ = ["api_bp"]

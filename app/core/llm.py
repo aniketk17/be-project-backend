@@ -34,35 +34,18 @@ def ask_llm(prompt: str) -> str:
 
     return completion.choices[0].message.content
 
+def extract_json(text):
 
-import json
-import re
+    # if already dict just return
+    if isinstance(text, dict):
+        return text
 
+    # extract JSON using regex
+    match = re.search(r'\{[\s\S]*\}', text)
 
-def extract_json_from_llm_response(response: str) -> dict:
-    """
-    Extract JSON from messy LLM output and fix multiline script issues.
-    """
+    if match:
+        return match.group()
 
-    # Remove markdown fences
-    cleaned = re.sub(r"```json|```", "", response)
+    raise ValueError("No JSON found in LLM response")
 
-    # Extract JSON object
-    match = re.search(r"\{.*\}", cleaned, re.DOTALL)
-
-    if not match:
-        raise ValueError("No JSON object found in response")
-
-    json_str = match.group().strip()
-
-    # Fix invalid control characters inside strings
-    json_str = json_str.replace("\r", "")
-    json_str = re.sub(r'(?<!\\)\n', r'\\n', json_str)
-
-    try:
-        return json.loads(json_str)
-    except json.JSONDecodeError as e:
-        raise ValueError(f"Invalid JSON extracted: {e}")
-
-
-__all__ = ["Remedy", "parser", "ask_llm", "ValidationError", extract_json_from_llm_response]
+__all__ = ["Remedy", "parser", "ask_llm", "ValidationError", "extract_json"]

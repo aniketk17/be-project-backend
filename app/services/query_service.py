@@ -1,11 +1,11 @@
 import logging
 
-from app.core.llm import ask_llm, parser
+from app.core.llm import ask_llm, parser, extract_json
 from app.utils.prompts.prompt_builder import get_search_api_prompts
-
+from app.services.script_sanitizer_service import ScriptSanitizer
 
 logger = logging.getLogger(__name__)
-
+sanitizer = ScriptSanitizer()
 
 class QueryService:
 
@@ -46,17 +46,20 @@ class QueryService:
             logger.info("Sending request to LLM")
 
             completion = ask_llm(prompt)
+            print(completion)
 
             logger.debug("Parsing LLM response")
 
+            completion = extract_json(completion)
             result = parser.parse(completion)
+            sanitize_results = sanitizer.sanitize_from_search_response(result.model_dump())
 
             logger.info(
                 "Query completed successfully | document_id=%s",
                 document_id
             )
 
-            return result.model_dump()
+            return sanitize_results
 
         except Exception:
 
