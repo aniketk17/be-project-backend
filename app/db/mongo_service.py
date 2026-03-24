@@ -23,11 +23,13 @@ class MongoService:
             cls._instance.client = client
             cls._instance.db = client[db_name]
 
-            # Collections
+            # Existing collections
             cls._instance.users = cls._instance.db["users"]
             cls._instance.documents = cls._instance.db["documents"]
             cls._instance.headings = cls._instance.db["headings"]
             cls._instance.scripts = cls._instance.db["scripts"]
 
+            # New collection for VM credentials      ← ADD THIS
+            cls._instance.vm_credentials = cls._instance.db["vm_credentials"]
+
         return cls._instance
-    
