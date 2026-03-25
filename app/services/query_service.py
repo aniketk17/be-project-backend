@@ -1,11 +1,14 @@
 import logging
 
-from app.core.llm import ask_llm, parser, extract_json
+from app.core.utils import parser, extract_json
 from app.utils.prompts.prompt_builder import get_search_api_prompts
+from app.core.llm_config.llm_client import *
+from app.core.llm_config.llm_models import *
 from app.services.script_sanitizer_service import ScriptSanitizer
 
 logger = logging.getLogger(__name__)
 sanitizer = ScriptSanitizer()
+llm_model = LLMClient(model=MistralModel.MISTRAL_MEDIUM)
 
 class QueryService:
 
@@ -45,8 +48,7 @@ class QueryService:
 
             logger.info("Sending request to LLM")
 
-            completion = ask_llm(prompt)
-            print(completion)
+            completion = llm_model.ask(prompt)
 
             logger.debug("Parsing LLM response")
 

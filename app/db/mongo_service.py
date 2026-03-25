@@ -2,8 +2,7 @@ from pymongo import MongoClient
 from dotenv import load_dotenv
 import os
 from datetime import datetime
-
-load_dotenv()
+from app.core.config import MONGO_URI, MONGO_DB
 
 class MongoService:
 

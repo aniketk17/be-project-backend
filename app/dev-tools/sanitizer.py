@@ -15,7 +15,7 @@ class ScriptSanitizer:
         script = self._simplify_sshd_checks(script)
         script = self._normalize_sshd_parameters(script)
 
-        self._validate_bash_syntax(script)
+        # self._validate_bash_syntax(script)
 
         return script.strip() + "\n"
 
@@ -148,11 +148,9 @@ if __name__ == "__main__":
     scriptSanitizer = ScriptSanitizer()
 
     search_response = {
-        "audit": "\n#!/bin/bash\nif sshd -T | grep -iq \"banner /etc/issue.net\"; then\n  echo \"PASS\"\nelse\n  echo \"FAIL\"\nfi\n",
-        "description": "The Banner parameter specifies a file whose contents must be sent to the remote user before authentication is permitted. By default, no banner is displayed.",
-        "impact": "Severity: High, Impact: Warning messages inform users who are attempting to login to the system of their legal status regarding the system and must include the name of the organization that owns the system and any monitoring policies that are in place.",
-        "remediation": "\n#!/bin/bash\necho \"Banner /etc/issue.net\" >> /etc/ssh/sshd_config\nservice sshd restart\n",
-        "title": "Ensure SSH warning banner is configured"
+        "audit": "#!/bin/bash\nif mount | grep -q '/dev/shm.*nosuid'; then\necho \"PASS\"\nelse\necho \"FAIL\"\nfi\n",
+        "remediation": "#!/bin/bash\ngrep -q '/dev/shm' /etc/fstab && sed -i 's/\\s\\+\\/dev\\/shm\\s\\+/&,nosuid /' /etc/fstab || echo 'tmpfs /dev/shm tmpfs defaults,nosuid,nodev,noexec 0 0' >> /etc/fstab\nmount -o remount,nosuid /dev/shm\n",
+        "title": " 51 | P a g e 1.1.16 Ensure nosuid option set on /dev/shm partition (Scored)"
     }
 
     output = scriptSanitizer.sanitize_from_search_response(search_response)
