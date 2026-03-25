@@ -1,6 +1,7 @@
 import os
 from typing import Optional
-
+from dotenv import load_dotenv
+load_dotenv()
 
 HF_API_KEY: Optional[str] = os.getenv("HF_API_KEY")
 
@@ -30,11 +31,6 @@ REDIS_PORT: int = int(
     os.getenv("REDIS_PORT", "6379")
 )
 
-REDIS_PASSWORD: Optional[str] = os.getenv(
-    "REDIS_PASSWORD",
-    "mypassword"
-)
-
 
 # ─────────────────────────────────────────────
 # MongoDB Configuration
@@ -47,5 +43,5 @@ MONGO_URI: str = os.getenv(
 
 MONGO_DB: str = os.getenv(
     "MONGO_DB",
-    "compliance_scanner"
+    "Linux_Security"
 )

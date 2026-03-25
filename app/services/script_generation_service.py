@@ -3,13 +3,18 @@ import threading
 import time
 import os
 import re, json
-from app.core.llm import ask_llm, parser, extract_json
+from app.core.utils import parser, extract_json
 from app.utils.prompts.prompt_builder import get_search_api_prompts
 from app.db.mongo_service import MongoService
 from app.services.script_sanitizer_service import ScriptSanitizer
+from app.core.llm_config.llm_client import *
+from app.core.llm_config.llm_models import *
+from json_repair import repair_json
+import json
 
 logger = logging.getLogger(__name__)
 sanitizer = ScriptSanitizer()
+llm_model = LLMClient(model=MistralModel.MISTRAL_MEDIUM)
 
 class ScriptGenerationService:
 
@@ -71,9 +76,10 @@ class ScriptGenerationService:
                     model_context=context
                 )
 
-                completion = ask_llm(prompt)
+                completion = llm_model.ask(prompt)
                 completion = extract_json(completion)
-                result = parser.parse(completion)
+                data = repair_json(completion)
+                result = parser.parse(data)
                 sanitize_result = sanitizer.sanitize_from_search_response(result.model_dump())
 
                 self.mongo.scripts.insert_one({
