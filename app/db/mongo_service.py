@@ -16,7 +16,7 @@ class MongoService:
             cls._instance = super(MongoService, cls).__new__(cls)
 
             mongo_uri = os.getenv("MONGO_URI", "mongodb://localhost:27017")
-            db_name = os.getenv("MONGO_DB", "vm_scanner")
+            db_name = os.getenv("MONGO_DB", "Linux_Security")
 
             client = MongoClient(mongo_uri)
 
