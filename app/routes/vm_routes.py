@@ -1,9 +1,13 @@
 from flask import Blueprint, request, jsonify, g
 from app.services.vm_service import VMService
+from app.services.document_service import DocumentService
 from app.middleware.jwt_middleware import jwt_required
+import logging
 
 vm_bp = Blueprint("vm", __name__)
 vm_service = VMService()
+document_service = DocumentService()
+logger = logging.getLogger(__name__)
 
 
 # ─────────────────────────────────────────
@@ -323,3 +327,89 @@ def execute_script(vm_id):
 
     except ValueError as e:
         return jsonify({"error": str(e)}), 404
+
+
+@vm_bp.route("/vm/<vm_id>/execute/document/<document_id>", methods=["POST"])
+@jwt_required
+def execute_document_scripts(vm_id, document_id):
+    """
+    Execute audit+remediation scripts from a document on a saved VM.
+    For each script: run audit → if passed, skip remediation.
+    If audit fails → run remediation automatically.
+    ---
+    tags:
+      - VM Manager
+    security:
+      - Bearer: []
+    parameters:
+      - in: path
+        name: vm_id
+        required: true
+        type: string
+        example: "67f2a1bc3e4d5f6a7b8c9d0e"
+      - in: path
+        name: document_id
+        required: true
+        type: string
+        example: "67f2a1bc3e4d5f6a7b8c9d0e"
+      - in: body
+        name: body
+        schema:
+          type: object
+          properties:
+            interpreter:
+              type: string
+              enum: [bash, python3, sh, perl]
+              default: bash
+    responses:
+      200:
+        description: All audits passed, no remediations needed
+      207:
+        description: Some audits failed (remediations were attempted)
+      400:
+        description: No scripts found for document
+      404:
+        description: VM not found
+      500:
+        description: Internal error
+    """
+    data        = request.get_json(silent=True) or {}
+    interpreter = data.get("interpreter", "bash")
+
+    # ── Fetch all scripts ────────────────────────────────────────────────────
+    try:
+        scripts = document_service.get_all_document_scripts(document_id=document_id)
+    except Exception:
+        logger.exception("Failed to fetch scripts | document_id=%s", document_id)
+        return jsonify({"status": "error", "message": "Failed to fetch scripts"}), 500
+
+    if not scripts:
+        return jsonify({"status": "error", "message": "No scripts found for this document"}), 400
+
+    # ── Execute on VM ────────────────────────────────────────────────────────
+    try:
+        result = vm_service.execute_document_scripts_on_vm(
+            user_id     = g.user_id,
+            vm_id       = vm_id,
+            scripts     = scripts,
+            interpreter = interpreter,
+        )
+
+        summary     = result["summary"]
+        http_status = 200 if summary["audit_failed"] == 0 else 207
+
+        return jsonify({
+            "status":  "success",
+            "summary": summary,
+            "results": result["results"],
+        }), http_status
+
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 404
+
+    except Exception:
+        logger.exception(
+            "Execution failed | user_id=%s vm_id=%s document_id=%s",
+            g.user_id, vm_id, document_id
+        )
+        return jsonify({"status": "error", "message": "Execution failed"}), 500

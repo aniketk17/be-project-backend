@@ -156,3 +156,112 @@ class VMService:
         finally:
             if client:
                 client.close()
+
+
+    def execute_document_scripts_on_vm(
+        self,
+        user_id: str,
+        vm_id: str,
+        scripts: list,
+        interpreter: str = "bash",
+    ) -> dict:
+        cred = self.db.vm_credentials.find_one({
+            "_id":     ObjectId(vm_id),
+            "user_id": user_id
+        })
+
+        if not cred:
+            raise ValueError("VM not found or access denied.")
+
+        ssh_kwargs = {
+            "vm_host":     cred["vm_host"],
+            "vm_user":     cred["vm_user"],
+            "vm_port":     cred.get("vm_port", 22),
+            "vm_key":      cred.get("vm_key"),
+            "vm_password": cred.get("vm_password"),
+            "interpreter": interpreter,
+        }
+
+        total_scripts       = len(scripts)
+        audit_passed        = 0
+        audit_failed        = 0
+        remediation_ran     = 0
+        remediation_passed  = 0
+        remediation_failed  = 0
+        results             = []
+
+        for script_obj in scripts:
+            script_id = script_obj.get("script_id")
+            title     = script_obj.get("title", "Untitled")
+            audit     = (script_obj.get("audit") or "").strip()
+            remediation = (script_obj.get("remediation") or "").strip()
+
+            entry = {
+                "script_id":   script_id,
+                "title":       title,
+                "audit":       None,
+                "remediation": None,
+            }
+
+            # ── Step 1: Run audit ──────────────────────────────────────────────
+            if not audit:
+                entry["audit"] = {"skipped": True, "reason": "No audit script"}
+                results.append(entry)
+                continue
+
+            audit_result = self._ssh_execute(script=audit, **ssh_kwargs)
+            audit_passed_flag = "PASS" in audit_result["stdout"].upper()
+
+
+            entry["audit"] = {
+                "skipped":   False,
+                "stdout":    audit_result["stdout"],
+                "stderr":    audit_result["stderr"],
+                "exit_code": audit_result["exit_code"],
+                "passed":    audit_passed_flag,
+            }
+
+            if audit_passed_flag:
+                audit_passed += 1
+                # Audit passed — no remediation needed
+                results.append(entry)
+                continue
+
+            # ── Step 2: Audit failed → run remediation ─────────────────────────
+            audit_failed += 1
+
+            if not remediation:
+                entry["remediation"] = {"skipped": True, "reason": "No remediation script"}
+                results.append(entry)
+                continue
+
+            remediation_ran += 1
+            rem_result = self._ssh_execute(script=remediation, **ssh_kwargs)
+            rem_passed_flag = rem_result["exit_code"] == 0
+
+            entry["remediation"] = {
+                "skipped":   False,
+                "stdout":    rem_result["stdout"],
+                "stderr":    rem_result["stderr"],
+                "exit_code": rem_result["exit_code"],
+                "passed":    rem_passed_flag,
+            }
+
+            if rem_passed_flag:
+                remediation_passed += 1
+            else:
+                remediation_failed += 1
+
+            results.append(entry)
+
+        return {
+            "summary": {
+                "total_scripts":      total_scripts,
+                "audit_passed":       audit_passed,
+                "audit_failed":       audit_failed,
+                "remediation_ran":    remediation_ran,
+                "remediation_passed": remediation_passed,
+                "remediation_failed": remediation_failed,
+            },
+            "results": results,
+        }

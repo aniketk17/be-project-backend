@@ -608,5 +608,45 @@ def get_document_scripts(document_id):
             "status": "error",
             "message": "Failed to fetch scripts"
         }), 500
+    
+
+@api_bp.route("/documents/<document_id>/scripts/all", methods=["GET"])
+@jwt_required
+def get_all_document_scripts(document_id):
+    """
+    Get all scripts for a document (no pagination)
+    ---
+    tags:
+      - Documents
+    security:
+      - Bearer: []
+    parameters:
+      - name: document_id
+        in: path
+        required: true
+        type: string
+    responses:
+      200:
+        description: All scripts for the document
+        schema:
+          type: object
+          properties:
+            status:
+              type: string
+              example: success
+            data:
+              type: array
+              items:
+                type: object
+    """
+    logger.info("All scripts requested | user_id=%s document_id=%s", g.user_id, document_id)
+
+    try:
+        scripts = document_service.get_all_document_scripts(document_id=document_id)
+        return jsonify({"status": "success", "data": scripts}), 200
+
+    except Exception:
+        logger.exception("Failed to fetch all scripts | user_id=%s document_id=%s", g.user_id, document_id)
+        return jsonify({"status": "error", "message": "Failed to fetch scripts"}), 500
 
 __all__ = ["api_bp"]

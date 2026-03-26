@@ -3,7 +3,7 @@ from enum import Enum
 from typing import Union
 from .llm_models import *
 from app.core.config import HF_API_KEY, GEMINI_API_KEY, MISTRAL_API_KEY
-from mistralai.client import Mistral
+from mistralai import Mistral
 
 class LLMClient:
     """
