@@ -247,12 +247,12 @@ def chat():
         schema:
           type: object
           required:
-            - os_version
+            - document_id
             - message
           properties:
-            os_version:
+            document_id:
               type: string
-              example: ubuntu22
+              example: 69bc2e18adf3b42a23b272cc
             message:
               type: string
               example: What is the remediation for SSH root login?
@@ -264,7 +264,6 @@ def chat():
     logger.info("Chat request received | user_id=%s", g.user_id)
 
     try:
-
         data = request.get_json(silent=True)
 
         if not data:
@@ -273,18 +272,17 @@ def chat():
                 "message": "Invalid JSON payload"
             }), 400
 
-        os_version = data.get("os_version")
+        document_id = data.get("document_id")
         message = (data.get("message") or "").strip()
 
-        if not os_version or not message:
+        if not document_id or not message:
             return jsonify({
                 "status": "error",
-                "message": "os_version and message are required"
+                "message": "document_id and message are required"
             }), 400
 
         result = chat_service.chat(
-            user_id=g.user_id,
-            os_version=os_version,
+            document_id=document_id,
             message=message
         )
 
@@ -296,14 +294,12 @@ def chat():
         }), 200
 
     except Exception:
-
         logger.exception("Chat API failure")
 
         return jsonify({
             "status": "error",
             "message": "Internal server error"
         }), 500
-
 
 # ------------------------------------------------
 # ADMIN - CLEAR REDIS

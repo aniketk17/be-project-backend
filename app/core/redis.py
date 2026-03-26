@@ -2,7 +2,7 @@ from typing import Any, Dict, List
 
 import redis
 
-from .config import REDIS_HOST, REDIS_PORT, REDIS_PASSWORD
+from .config import REDIS_HOST
 
 
 redis_client = redis.Redis(

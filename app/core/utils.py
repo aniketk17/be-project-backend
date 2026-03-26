@@ -1,14 +1,6 @@
-from huggingface_hub import InferenceClient
 from pydantic import BaseModel, ValidationError
 from langchain.output_parsers import PydanticOutputParser
-import re, json
-from .config import HF_API_KEY, HF_MODEL_NAME
-from openai import OpenAI
-
-client = OpenAI(
-    base_url="https://router.huggingface.co/v1",
-    api_key=HF_API_KEY,
-)
+import re
 
 class Remedy(BaseModel):
     title: str
@@ -20,19 +12,6 @@ class Remedy(BaseModel):
 
 parser = PydanticOutputParser(pydantic_object=Remedy)
 
-
-def ask_llm(prompt: str) -> str:
-    completion = client.chat.completions.create(
-        model="meta-llama/Meta-Llama-3-8B-Instruct",
-        messages=[
-            {"role": "user", "content": prompt}
-        ],
-        max_tokens=700,
-        temperature=0.2,
-        top_p=0.9,
-    )
-
-    return completion.choices[0].message.content
 
 def extract_json(text):
 
