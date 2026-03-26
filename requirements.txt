@@ -48,3 +48,5 @@ pymongo==4.6.3
 PyJWT==2.8.0
 Flask-Bcrypt==1.0.1
 paramiko
+mistralai
+json-repair
