@@ -1,7 +1,11 @@
 from flask import Blueprint, jsonify, request
 import logging
+import json
+import jwt
+import os
 from flask import g
 from ..core.embedding import embedder, redis_client
+from app.core.websocket import sock
 from app.services.document_ingestion_service import DocumentIngestionService
 from app.services.retrieval_service import RetrievalService
 from app.services.chat_service import ChatService
@@ -9,6 +13,8 @@ from app.services.query_service import QueryService
 from app.middleware.jwt_middleware import jwt_required
 from app.services.script_generation_service import ScriptGenerationService
 from app.services.document_service import DocumentService
+from app.core.llm_config.llm_client import LLMClient
+from app.core.llm_config.llm_models import MODEL_CATALOGUE
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +27,35 @@ chat_service = ChatService(retrieval_service)
 query_service = QueryService(retrieval_service)
 script_service = ScriptGenerationService(retrieval_service)
 document_service = DocumentService()
+
+
+# ------------------------------------------------
+# MODELS
+# ------------------------------------------------
+
+@api_bp.route("/models", methods=["GET"])
+def list_models():
+    """
+    List all available LLM models grouped by provider
+    ---
+    tags:
+      - Models
+    responses:
+      200:
+        description: Available models grouped by provider
+    """
+    catalogue = [
+        {
+            "provider": entry["provider"].value,
+            "provider_label": entry["provider_label"],
+            "models": [
+                {"id": m["id"].value, "label": m["label"]}
+                for m in entry["models"]
+            ],
+        }
+        for entry in MODEL_CATALOGUE
+    ]
+    return jsonify({"status": "success", "data": catalogue}), 200
 
 
 # ------------------------------------------------
@@ -129,6 +164,135 @@ def upload_document():
         }), 500
 
 
+@sock.route("/ws/upload-document", bp=api_bp)
+def upload_document_ws(ws):
+    """
+    WebSocket endpoint for uploading a document and receiving real-time progress updates.
+    Expects JWT authentication.
+    - Can authenticate via token query parameter, e.g. /ws/upload-document?token=<token>&filename=<filename>
+    - Or via an initial JSON payload, e.g. {"token": "<token>", "filename": "<filename>"}
+    Once authenticated, client sends binary PDF bytes.
+    """
+    logger.info("WebSocket connection requested for document upload")
+    
+    # Try getting token and filename from query parameters first
+    token = request.args.get("token")
+    filename = request.args.get("filename")
+    
+    user_id = None
+    
+    if token:
+        try:
+            payload = jwt.decode(
+                token,
+                os.getenv("JWT_SECRET"),
+                algorithms=["HS256"]
+            )
+            user_id = payload["user_id"]
+        except Exception as exc:
+            logger.warning("WebSocket JWT decoding failed via query params: %s", exc)
+            ws.send(json.dumps({"status": "error", "message": "Invalid token"}))
+            ws.close(1008)
+            return
+
+    # If not authenticated via query params, expect the first message to be JSON metadata
+    if not user_id:
+        try:
+            msg = ws.receive()
+            if not msg:
+                ws.close(1008, "Token and filename metadata required")
+                return
+            
+            data = json.loads(msg)
+            token = data.get("token")
+            filename = data.get("filename")
+            
+            if not token or not filename:
+                ws.send(json.dumps({"status": "error", "message": "token and filename are required"}))
+                ws.close(1008)
+                return
+                
+            payload = jwt.decode(
+                token,
+                os.getenv("JWT_SECRET"),
+                algorithms=["HS256"]
+            )
+            user_id = payload["user_id"]
+        except Exception as exc:
+            logger.warning("WebSocket initialization failed: %s", exc)
+            ws.send(json.dumps({"status": "error", "message": "Authentication failed or invalid message format"}))
+            ws.close(1008)
+            return
+
+    if not filename:
+        ws.send(json.dumps({"status": "error", "message": "filename is required"}))
+        ws.close(1008)
+        return
+
+    # Send ready signal to the client
+    ws.send(json.dumps({
+        "status": "ready",
+        "message": "Authentication successful. Send the binary PDF file bytes now."
+    }))
+
+    try:
+        # Receive the binary PDF data
+        file_data = ws.receive()
+        if not file_data:
+            ws.send(json.dumps({"status": "error", "message": "No file data received"}))
+            ws.close(1008)
+            return
+            
+        if not isinstance(file_data, bytes):
+            ws.send(json.dumps({"status": "error", "message": "Expected binary message containing the file content"}))
+            ws.close(1008)
+            return
+
+        # Define progress callback to stream progress back to client
+        def progress_callback(percent, message):
+            try:
+                ws.send(json.dumps({
+                    "status": "processing",
+                    "progress": percent,
+                    "message": message
+                }))
+            except Exception as e:
+                logger.warning("Failed to send WebSocket progress: %s", e)
+
+        # Execute ingestion pipeline
+        result = document_ingestion_service.ingest_pdf_from_bytes(
+            user_id=user_id,
+            pdf_bytes=file_data,
+            filename=filename,
+            progress_callback=progress_callback
+        )
+
+        if result.get("status") == "success":
+            ws.send(json.dumps({
+                "status": "success",
+                "progress": 100,
+                "message": "Document uploaded and parsed successfully!",
+                "data": result
+            }))
+        else:
+            ws.send(json.dumps({
+                "status": "error",
+                "message": result.get("message", "Document ingestion failed")
+            }))
+
+    except Exception as exc:
+        logger.exception("WebSocket document upload failed")
+        try:
+            ws.send(json.dumps({"status": "error", "message": "Internal server error during ingestion"}))
+        except Exception:
+            pass
+    finally:
+        try:
+            ws.close()
+        except Exception:
+            pass
+
+
 # ------------------------------------------------
 # SEARCH CIS CONTROL
 # ------------------------------------------------
@@ -185,6 +349,7 @@ def search_control():
 
         document_id = data.get("document_id")
         message = (data.get("message") or "").strip()
+        model_id = data.get("model")
 
         if not document_id or not message:
             logger.warning("Search validation failed")
@@ -193,9 +358,18 @@ def search_control():
                 "message": "document_id and message are required"
             }), 400
 
+        llm_override = None
+        if model_id:
+            try:
+                llm_override = LLMClient(model=model_id)
+            except Exception as exc:
+                logger.warning("Invalid model requested: %s — %s", model_id, exc)
+                return jsonify({"status": "error", "message": f"Invalid model: {exc}"}), 400
+
         result = query_service.query(
             document_id=document_id,
-            message=message
+            message=message,
+            llm_model=llm_override,
         )
 
         logger.info("Search successful | document_id=%s", document_id)
@@ -274,6 +448,7 @@ def chat():
 
         document_id = data.get("document_id")
         message = (data.get("message") or "").strip()
+        model_id = data.get("model")
 
         if not document_id or not message:
             return jsonify({
@@ -281,9 +456,18 @@ def chat():
                 "message": "document_id and message are required"
             }), 400
 
+        llm_override = None
+        if model_id:
+            try:
+                llm_override = LLMClient(model=model_id)
+            except Exception as exc:
+                logger.warning("Invalid model requested: %s — %s", model_id, exc)
+                return jsonify({"status": "error", "message": f"Invalid model: {exc}"}), 400
+
         result = chat_service.chat(
             document_id=document_id,
-            message=message
+            message=message,
+            llm_model=llm_override,
         )
 
         logger.info("Chat response generated")
@@ -371,8 +555,10 @@ def generate_scripts(document_id):
     )
 
     try:
+        data = request.get_json(silent=True) or {}
+        model_id = data.get("model")
 
-        script_service.start_background_generation(document_id)
+        script_service.start_background_generation(document_id, model=model_id)
 
         return jsonify({
             "status": "success",
@@ -391,6 +577,38 @@ def generate_scripts(document_id):
             "status": "error",
             "message": "Failed to start script generation"
         }), 500
+
+@api_bp.route("/documents/<string:document_id>/cancel-generate", methods=["POST"])
+@jwt_required
+def cancel_generate_scripts(document_id):
+    """
+    Cancel an ongoing script generation process for a document
+    ---
+    tags:
+      - Script Generation
+    security:
+      - Bearer: []
+    parameters:
+      - name: document_id
+        in: path
+        required: true
+        type: string
+        description: Document ID
+    responses:
+      200:
+        description: Cancellation requested
+    """
+    logger.info("Script generation cancellation requested | user_id=%s document_id=%s", g.user_id, document_id)
+    
+    task_key = f"gen_scripts_{document_id}"
+    db = MongoService()
+    db.task_controls.update_one(
+        {"_id": task_key},
+        {"$set": {"cancel_requested": True, "user_id": g.user_id}},
+        upsert=True
+    )
+    
+    return jsonify({"status": "success", "message": "Cancellation requested"}), 200
 
     
 @api_bp.route("/documents", methods=["GET"])

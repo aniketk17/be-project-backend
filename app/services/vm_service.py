@@ -162,8 +162,10 @@ class VMService:
         self,
         user_id: str,
         vm_id: str,
+        document_id: str,
         scripts: list,
         interpreter: str = "bash",
+        schedule_id: str = None,
     ) -> dict:
         cred = self.db.vm_credentials.find_one({
             "_id":     ObjectId(vm_id),
@@ -190,7 +192,22 @@ class VMService:
         remediation_failed  = 0
         results             = []
 
+        task_key = f"vm_scan_{vm_id}_{document_id}"
+        self.db.task_controls.update_one(
+            {"_id": task_key},
+            {"$set": {"cancel_requested": False}},
+            upsert=True
+        )
+
         for script_obj in scripts:
+            
+            # Check for cancellation
+            ctrl = self.db.task_controls.find_one({"_id": task_key})
+            if ctrl and ctrl.get("cancel_requested"):
+                # Break the loop, the remaining scripts won't be processed,
+                # but the final_result will be saved for what we have so far.
+                break
+                
             script_id = script_obj.get("script_id")
             title     = script_obj.get("title", "Untitled")
             audit     = (script_obj.get("audit") or "").strip()
@@ -254,7 +271,7 @@ class VMService:
 
             results.append(entry)
 
-        return {
+        final_result = {
             "summary": {
                 "total_scripts":      total_scripts,
                 "audit_passed":       audit_passed,
@@ -265,3 +282,50 @@ class VMService:
             },
             "results": results,
         }
+
+        # Save scan log
+        log_doc = {
+            "user_id": user_id,
+            "vm_id": vm_id,
+            "document_id": document_id,
+            "schedule_id": schedule_id,
+            "created_at": datetime.utcnow(),
+            "summary": final_result["summary"],
+            "results": final_result["results"],
+        }
+        self.db.vm_scan_logs.insert_one(log_doc)
+        return final_result
+
+    # ─────────────────────────────────────────
+    # GET VM SCAN LOGS
+    # ─────────────────────────────────────────
+    def get_vm_scan_logs(self, user_id: str, vm_id: str = None) -> list:
+        query = {"user_id": user_id}
+        if vm_id:
+            query["vm_id"] = vm_id
+
+        # Sort by most recent first
+        logs_cursor = self.db.vm_scan_logs.find(query).sort("created_at", -1)
+        
+        # Pre-fetch VMs for fast lookup
+        vms = self.db.vm_credentials.find({"user_id": user_id})
+        vm_map = {str(vm["_id"]): vm for vm in vms}
+
+        logs = []
+        for log in logs_cursor:
+            v_id = log["vm_id"]
+            vm_info = vm_map.get(v_id, {})
+            logs.append({
+                "log_id": str(log["_id"]),
+                "vm_id": v_id,
+                "vm_label": vm_info.get("label", "Unknown VM"),
+                "vm_host": vm_info.get("vm_host", "Unknown Host"),
+                "vm_user": vm_info.get("vm_user", "Unknown User"),
+                "document_id": log.get("document_id"),
+                "schedule_id": log.get("schedule_id"),
+                "created_at": log["created_at"].isoformat() if isinstance(log.get("created_at"), datetime) else log.get("created_at"),
+                "summary": log.get("summary", {}),
+                "results": log.get("results", []),
+            })
+            
+        return logs

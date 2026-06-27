@@ -50,3 +50,7 @@ Flask-Bcrypt==1.0.1
 paramiko
 mistralai
 json-repair
+flask-sock
+APScheduler==3.10.4
+fpdf2
+anthropic

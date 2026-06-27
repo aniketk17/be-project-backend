@@ -16,7 +16,7 @@ class DocumentService:
         documents = list(
             self.mongo.documents.find(
                 {"uploaded_by": user_id},
-                {"file_name": 1, "uploaded_at": 1}
+                {"file_name": 1, "uploaded_at": 1, "status": 1}
             )
         )
 
@@ -26,7 +26,8 @@ class DocumentService:
             results.append({
                 "document_id": str(doc["_id"]),
                 "file_name": doc["file_name"],
-                "uploaded_at": doc["uploaded_at"]
+                "uploaded_at": doc["uploaded_at"],
+                "status": doc.get("status", "ready")  # legacy docs default to ready
             })
 
         return results

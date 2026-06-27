@@ -22,6 +22,20 @@ MISTRAL_API_KEY: Optional[str] = os.getenv("MISTRAL_API_KEY")
 
 
 # ─────────────────────────────────────────────
+# OpenAI Configuration
+# ─────────────────────────────────────────────
+
+OPENAI_API_KEY: Optional[str] = os.getenv("OPENAI_API_KEY")
+
+
+# ─────────────────────────────────────────────
+# Anthropic Configuration
+# ─────────────────────────────────────────────
+
+ANTHROPIC_API_KEY: Optional[str] = os.getenv("ANTHROPIC_API_KEY")
+
+
+# ─────────────────────────────────────────────
 # Redis Configuration
 # ─────────────────────────────────────────────
 

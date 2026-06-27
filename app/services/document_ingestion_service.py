@@ -75,7 +75,8 @@ class DocumentIngestionService:
             "file_name": filename,
             "local_path": file_path,
             "uploaded_by": user_id,
-            "uploaded_at": datetime.utcnow()
+            "uploaded_at": datetime.utcnow(),
+            "status": "processing"
         }
 
         result = self.mongo.documents.insert_one(doc)
@@ -92,7 +93,7 @@ class DocumentIngestionService:
     # Main Ingestion
     # ------------------------------------------------
 
-    def ingest_pdf_from_bytes(self, user_id: str, pdf_bytes: bytes, filename: str):
+    def ingest_pdf_from_bytes(self, user_id: str, pdf_bytes: bytes, filename: str, progress_callback=None):
 
         logger.info(
             "Starting document ingestion | user_id=%s filename=%s",
@@ -100,15 +101,27 @@ class DocumentIngestionService:
             filename
         )
 
+        def update_progress(percent, message):
+            if progress_callback:
+                try:
+                    progress_callback(percent, message)
+                except Exception as e:
+                    logger.warning("Progress callback failed: %s", e)
+
         try:
+            update_progress(10, "Saving document to local storage and database...")
 
             # Save document
             document_id, file_path = self._save_document(user_id, pdf_bytes, filename)
 
             document_id = str(document_id)
 
+            update_progress(30, "Document saved. Extracting headings from PDF...")
+
             # Extract headings
             heading_count = self.save_headings_to_mongodb(document_id, file_path)
+
+            update_progress(50, f"Extracted {heading_count} headings. Parsing document text content...")
 
             logger.info(
                 "Extracting text from PDF | document_id=%s",
@@ -116,6 +129,8 @@ class DocumentIngestionService:
             )
 
             extracted_text = extract_text_from_bytes(pdf_bytes)
+
+            update_progress(70, "Text parsing complete. Caching document text chunks to Redis...")
 
             logger.info(
                 "Caching extracted text to Redis | document_id=%s",
@@ -131,6 +146,8 @@ class DocumentIngestionService:
 
             keys = sort_by_keys(document_id, self.redis_client)
 
+            update_progress(85, "Generating vector embeddings for the text chunks (RAG pipeline)...")
+
             logger.info(
                 "Generating embeddings | document_id=%s",
                 document_id
@@ -143,9 +160,17 @@ class DocumentIngestionService:
                 self.embedder
             )
 
+            update_progress(100, "Document ingestion and embedding generation completed successfully!")
+
             logger.info(
                 "Document ingestion completed | document_id=%s",
                 document_id
+            )
+
+            # Mark document as ready
+            self.mongo.documents.update_one(
+                {"_id": __import__('bson').ObjectId(document_id)},
+                {"$set": {"status": "ready"}}
             )
 
             return {

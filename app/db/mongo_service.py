@@ -28,7 +28,16 @@ class MongoService:
             cls._instance.headings = cls._instance.db["headings"]
             cls._instance.scripts = cls._instance.db["scripts"]
 
-            # New collection for VM credentials      ← ADD THIS
+            # New collection for VM credentials
             cls._instance.vm_credentials = cls._instance.db["vm_credentials"]
+
+            # New collection for VM Scan Logs
+            cls._instance.vm_scan_logs = cls._instance.db["vm_scan_logs"]
+
+            # Scheduled audit scans
+            cls._instance.scheduled_scans = cls._instance.db["scheduled_scans"]
+
+            # Task controls for cancellation
+            cls._instance.task_controls = cls._instance.db["task_controls"]
 
         return cls._instance

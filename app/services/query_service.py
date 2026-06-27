@@ -2,13 +2,13 @@ import logging
 
 from app.core.utils import parser, extract_json
 from app.utils.prompts.prompt_builder import get_search_api_prompts
-from app.core.llm_config.llm_client import *
-from app.core.llm_config.llm_models import *
+from app.core.llm_config.llm_client import LLMClient
+from app.core.llm_config.llm_models import MistralModel
 from app.services.script_sanitizer_service import ScriptSanitizer
 
 logger = logging.getLogger(__name__)
 sanitizer = ScriptSanitizer()
-llm_model = LLMClient(model=MistralModel.MISTRAL_MEDIUM)
+_default_llm = LLMClient(model=MistralModel.MISTRAL_MEDIUM)
 
 class QueryService:
 
@@ -16,7 +16,17 @@ class QueryService:
         self.retrieval_service = retrieval_service
         logger.info("QueryService initialized")
 
-    def query(self, document_id, message):
+    def query(self, document_id, message, llm_model=None):
+        """
+        Query a CIS control and generate audit/remediation scripts.
+
+        Args:
+            document_id: ID of the document to retrieve context from.
+            message: The control or query string.
+            llm_model: Optional LLMClient instance. Falls back to the default
+                       Mistral Medium model when not provided.
+        """
+        model = llm_model or _default_llm
 
         logger.info(
             "Query started | document_id=%s",
@@ -48,7 +58,7 @@ class QueryService:
 
             logger.info("Sending request to LLM")
 
-            completion = llm_model.ask(prompt)
+            completion = model.ask(prompt)
 
             logger.debug("Parsing LLM response")
 

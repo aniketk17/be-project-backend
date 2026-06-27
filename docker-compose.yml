@@ -1,0 +1,47 @@
+version: '3.8'
+
+services:
+  rest-api-service:
+    build: .
+    ports:
+      - "5000:5000"
+    environment:
+      - REDIS_HOST=redis-service
+      - REDIS_PORT=6379
+      - MONGO_URI=mongodb://mongo-service:27017
+      - MONGO_DB=Linux_Security
+    env_file:
+      - .env
+    depends_on:
+      - redis-service
+      - mongo-service
+    volumes:
+      - ./documents:/app/documents
+
+  redis-service:
+    image: redis/redis-stack-server:latest
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+
+  mongo-service:
+    image: mongo:6
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    restart: unless-stopped
+
+  redisinsight:
+    image: redis/redisinsight:latest
+    ports:
+      - "8001:5540"
+    restart: unless-stopped
+    depends_on:
+      - redis-service
+
+volumes:
+  redis_data:
+  mongo_data:

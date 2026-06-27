@@ -1,15 +1,25 @@
-from app.core.llm_config.llm_client import *
-from app.core.llm_config.llm_models import *
+from app.core.llm_config.llm_client import LLMClient
+from app.core.llm_config.llm_models import HuggingFaceModel
 from app.utils.prompts.prompt_builder import get_chat_service_prompt
 
-llm_model = LLMClient(model=HuggingFaceModel.LLAMA3_8B_INSTRUCT)
+_default_llm = LLMClient(model=HuggingFaceModel.LLAMA3_8B_INSTRUCT)
 
 class ChatService:
 
     def __init__(self, retrieval_service):
         self.retrieval_service = retrieval_service
 
-    def chat(self, document_id, message):
+    def chat(self, document_id, message, llm_model=None):
+        """
+        Chat with document context.
+
+        Args:
+            document_id: ID of the document to retrieve context from.
+            message: User message / question.
+            llm_model: Optional LLMClient instance. Falls back to the default
+                       HuggingFace LLaMA model when not provided.
+        """
+        model = llm_model or _default_llm
 
         model_context = self.retrieval_service.retrieve_context(
             document_id,
@@ -22,4 +32,4 @@ class ChatService:
             model_context=model_context or ""
         )
 
-        return llm_model.ask(prompt)
+        return model.ask(prompt)

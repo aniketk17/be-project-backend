@@ -1,0 +1,14 @@
+.backend-env/
+.git/
+.vscode/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+env/
+venv/
+.env
+documents/
+*.log
+.venv/
