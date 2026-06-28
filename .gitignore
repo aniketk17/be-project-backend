@@ -75,4 +75,3 @@ coverage.xml
 test_cors.py
 info.md
 scratch/
-*uv.lock
